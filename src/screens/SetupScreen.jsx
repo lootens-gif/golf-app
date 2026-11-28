@@ -250,6 +250,11 @@ function CourseCard({ course, updateCourseName, updateCoursePar, updateCourseHcp
 
   async function handleSave() {
     if (!course.name || !saveCity.trim() || !saveState.trim()) return;
+    // Every hole needs a real par and handicap, or scoring will misread the course.
+    const complete = Array.from({ length: 18 }, (_, i) => i).every(i =>
+      Number(course.pars?.[i]) > 0 && Number(course.hcp?.[i]) > 0
+    );
+    if (!complete) { setSaveStatus("incomplete"); setTimeout(() => setSaveStatus(""), 4000); return; }
     setSaveStatus("saving");
     try {
       const existing = await checkCourseExists(course.name);
@@ -461,6 +466,8 @@ function CourseCard({ course, updateCourseName, updateCoursePar, updateCourseHcp
         <>
           {saveStatus === "saved" ? (
             <div style={{ marginTop: 12, fontSize: 13, color: sc.green, fontWeight: 600 }}>✓ Saved to course library</div>
+          ) : saveStatus === "incomplete" ? (
+            <div style={{ marginTop: 12, fontSize: 13, color: "#b3261e" }}>Every hole needs a par and handicap before saving.</div>
           ) : saveStatus === "error" ? (
             <div style={{ marginTop: 12, fontSize: 13, color: "#b3261e" }}>Save failed — try again</div>
           ) : showSaveForm ? (

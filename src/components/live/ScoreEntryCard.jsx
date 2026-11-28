@@ -44,7 +44,10 @@ export default function ScoreEntryCard({
     );
   }
 
-  const par = course.pars?.[currentHole - 1] ?? 4;
+  // A blank par ("") is not null, so `?? 4` let it through and every score read
+  // as "Go Fishing". Treat anything that isn't a real par as missing.
+  const rawPar = Number(course.pars?.[currentHole - 1]);
+  const par = rawPar > 0 ? rawPar : 4;
   const hcp = course.hcp?.[currentHole - 1] ?? "-";
   const activePlayerIndex = players.findIndex((p) => p.id === activePlayerId);
   const activePlayer = players[activePlayerIndex];
