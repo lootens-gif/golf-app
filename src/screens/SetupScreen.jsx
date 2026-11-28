@@ -822,7 +822,7 @@ export default function SetupScreen({
     </GreenButton>
     {!courseReady && (
       <div style={{ fontSize: 12, color: "#888", textAlign: "center", marginTop: 6 }}>
-        Select a course with all 18 pars and handicaps to start.
+        Load a template or pick a course to start.
       </div>
     )}
     </>
