@@ -40,10 +40,14 @@ import RoundPreview from "./components/RoundPreview";
 import HistoryScreen from "./screens/HistoryScreen";
 import AdminScreen from "./screens/AdminScreen";
 import TripScreen from "./screens/TripScreen";
+import { isCourseComplete } from "./Utils/courseCompleteness";
 import {generateRoundCode, generateUniqueRoundCode, unsubscribeFromRound, fetchRound, getDeviceId, fetchRecentRounds, shareRoundWithDevice, saveRoundToStats, fetchStatsRounds, saveCourseToLibrary, searchCourses, saveTemplate, fetchMyTemplates, searchTemplates, incrementTemplateUse, deleteTemplate, checkCourseExists, updateCourseInLibrary, deleteCourseFromLibrary, incrementCourseUse, logIncompleteRoundCompletion, saveRoundRevision } from "./lib/roundSync";
 const STORAGE_KEY = "golf-betting-round-setup-v6";
 const LAST_ROUND_KEY = "golf-betting-last-round-v1";
 const AUTO_ROUND_KEY = "golf-betting-auto-round-v1";
+// The round code this phone was attached to by Join or Admin Join (not one it
+// started itself). Start Round never silently resumes one of these.
+const ATTACHED_ROUND_KEY = "golf-betting-attached-round-v1";
 const ROUND_CODE_KEY = "golf-betting-round-code-v1";
 const SAVED_ROUNDS_KEY = "golf-betting-saved-rounds-v1";
 const LAST_NINE_POINT_PLAYERS_KEY = "golf-betting-last-nine-point-players-v1";
@@ -3347,6 +3351,31 @@ function clearRoundIdentityState({ clearTeamAssignments = true } = {}) {
 }
 
 async function startRound() {
+  // A round cannot start without a complete course (all 18 pars and handicaps).
+  // Without this, blank pars reach scoring and every score is misread.
+  if (!isCourseComplete(course)) {
+    const msg = "Select a course with a par and handicap for all 18 holes before starting.";
+    setSetupMessage(msg);
+    alert(msg);
+    return;
+  }
+
+  // Start Round never silently resumes an unfinished round. A round this
+  // phone was attached to (Join / Admin Join) is always cleared locally, and
+  // any other unfinished round asks first. Clearing only affects this phone;
+  // the saved round stays in the cloud.
+  const unfinished = lastHoleSaved == null ? Object.keys(scores).length > 0 : lastHoleSaved < 18;
+  if (unfinished && roundCode) {
+    const attached = localStorage.getItem(ATTACHED_ROUND_KEY) === roundCode;
+    const keepPlaying = !attached && window.confirm(
+      `Round ${roundCode} is still in progress on this phone.\n\nOK = keep playing it.\nCancel = start a brand new round. This phone's copy is cleared; the saved round stays in the cloud.`
+    );
+    if (!keepPlaying) {
+      clearRoundIdentityState();
+      localStorage.removeItem(ATTACHED_ROUND_KEY);
+    }
+  }
+
   // CONFIRMED REAL BUG (Aug 2026): startRound() never touched isJoiner at
   // all — only one specific, separate button ever cleared it. If a
   // device had isJoiner=true left over from previously joining a
@@ -5118,6 +5147,7 @@ if (enableTeamGame && teamGameFormat !== "wolf" && nextGameIndex >= 0) {
       if (data) {
         applyRoundSnapshot(data, "Joined round loaded.");
         setRoundCode(code);
+        localStorage.setItem(ATTACHED_ROUND_KEY, code);
         setIsJoiner(true);
         localStorage.setItem("golf-betting-is-joiner-v1", "true");
         // Final Final (Sep 2026): nothing stops someone from typing an F
@@ -5168,6 +5198,7 @@ if (enableTeamGame && teamGameFormat !== "wolf" && nextGameIndex >= 0) {
         if (result?.data) {
           applyRoundSnapshot(result.data);
           setRoundCode(code);
+          localStorage.setItem(ATTACHED_ROUND_KEY, code);
           setIsJoiner(false); // admin gets full access
           setIsFinalRecord(!!result.data.isFinalRecord);
           setFinalRecordOriginalCode(result.data.isFinalRecord ? result.data.originalRoundCode : null);

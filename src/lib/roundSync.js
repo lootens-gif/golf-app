@@ -77,6 +77,12 @@ export async function shareRound(code, roundData) {
   if (error) throw error;
 }
 
+// The last stored version this device saw for each round code (its
+// updated_at value). Used to refuse a write that would overwrite a newer
+// version another device saved in the meantime. Set on every fetch and on
+// every successful save from this device.
+const seenUpdatedAt = new Map();
+
 // Fetch a round by code
 export async function fetchRound(code) {
   const { data, error } = await supabase
@@ -86,6 +92,7 @@ export async function fetchRound(code) {
     .single();
 
   if (error) throw error;
+  if (data?.updated_at) seenUpdatedAt.set(code.toUpperCase(), data.updated_at);
   return data;
 }
 
@@ -198,9 +205,19 @@ async function shouldBlockRoundWrite(code, roundData) {
   try {
     const { data: existing } = await supabase
       .from("rounds")
-      .select("data")
+      .select("data, updated_at")
       .eq("id", code)
       .single();
+
+    // Compare-before-write: if the stored round has changed since this
+    // device last saw it, another device saved over it. Refuse the write
+    // rather than overwrite newer data. A device that has never seen the
+    // round this session is not blocked by this check.
+    const seen = seenUpdatedAt.get(String(code).toUpperCase());
+    if (existing?.data && seen && existing.updated_at && existing.updated_at !== seen) {
+      console.warn(`[sync] blocked write to ${code}: stored round changed since this device last saw it`);
+      return { block: true, reason: "changed-remotely" };
+    }
 
     if (existing?.data) {
       // A finalized record (see finalizeRound/saveRoundRevision) is never
@@ -298,6 +315,21 @@ export async function shareRoundWithDevice(code, roundData, deviceId) {
     }, { onConflict: "id" });
 
   if (error) throw error;
+
+  // Record the stored version we just wrote, so the next save from this
+  // device is compared against it, not against an older one. Best-effort:
+  // a failure here must not turn a successful save into an error.
+  try {
+    const { data: stamp } = await supabase
+      .from("rounds")
+      .select("updated_at")
+      .eq("code", finalCode.toUpperCase())
+      .single();
+    if (stamp?.updated_at) seenUpdatedAt.set(finalCode.toUpperCase(), stamp.updated_at);
+  } catch {
+    // ignore — next fetch or save will refresh it
+  }
+
   return { code: finalCode, blocked: false, reason: null };
 }
 

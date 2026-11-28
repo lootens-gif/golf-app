@@ -2,6 +2,7 @@ import PlayerSetupPanel from "../components/PlayerSetupPanel";
 import MatchList from "../components/MatchList";
 import RoundPreview from "../components/RoundPreview";
 import CourseEditor from "../components/CourseEditor";
+import { isCourseComplete } from "../Utils/courseCompleteness";
 import { WOLF_CENTS_SAFE_DIVISOR } from "../components/live/WolfHoleCard";
 import { useEffect, useRef, useState } from "react";
 
@@ -808,13 +809,23 @@ export default function SetupScreen({
   const hasNinePoint = matches.some(m => m.gameType === "ninePoint");
   const primarySetupActionLabel = focusGameTarget ? "Continue Round ›" : "Start Round ›";
 
+  const courseReady = isCourseComplete(course);
+
   const PrimarySetupAction = () => (
+    <>
     <GreenButton
       onClick={startRound}
+      disabled={!courseReady}
       style={{ width: "100%", marginTop: 16, padding: "14px 20px", fontSize: 16, borderRadius: 10 }}
     >
       ⛳ {primarySetupActionLabel}
     </GreenButton>
+    {!courseReady && (
+      <div style={{ fontSize: 12, color: "#888", textAlign: "center", marginTop: 6 }}>
+        Select a course with all 18 pars and handicaps to start.
+      </div>
+    )}
+    </>
   );
 
   useEffect(() => {
