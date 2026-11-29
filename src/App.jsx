@@ -783,6 +783,13 @@ function notifyRound(event, code) {
   const [pendingNextGameIndex, setPendingNextGameIndex] = useState(null);
   const [showProjectedSettlement, setShowProjectedSettlement] = useState(false);
   const [isJoiner, setIsJoiner] = useState(false);
+  // A joined phone is view-only until "Edit scores" is tapped, so merely
+  // looking at a round can never write to it.
+  const [canEditJoined, setCanEditJoined] = useState(false);
+  const joinedViewOnly = isJoiner && !canEditJoined;
+  // True while this phone has changes that haven't reached the database yet.
+  // A background refresh must not replace those changes.
+  const unsavedRef = useRef(false);
   // Final Final (Sep 2026): true when the currently loaded round is a
   // finalized record (id ending in F, F2, F3...) rather than a live
   // round. Gates the autosave effect off entirely — see its useEffect —
@@ -2349,6 +2356,8 @@ function applyRoundSnapshot(round, successMessage = "Round loaded.", skipScreen 
     setSetupMessage("Saved round data was not usable and was ignored.");
     return false;
   }
+  // A background refresh must not replace scores this phone hasn't saved yet.
+  if (skipScreen && unsavedRef.current) return false;
 
   // Never let a background sync overwrite MORE holes with FEWER holes
   if (skipScreen) {
@@ -2866,6 +2875,7 @@ async function resetSetup() {
     const next = value === "" ? null : Number(value);
     if (value !== "" && !Number.isFinite(next)) return;
 
+    unsavedRef.current = true;
     lastLocalSaveAt.current = Date.now(); // mark local edit time for sync guard
 
     setScores((prev) => ({
@@ -3227,7 +3237,7 @@ useEffect(() => {
   // rejects any write to a record tagged isFinalRecord), so this is a UX
   // improvement (no pointless sync attempts/spinners) on top of a
   // guarantee that already holds even if this check were ever missed.
-  if (!roundCode || !autoRestoreComplete || isFinalRecord) return;
+  if (!roundCode || !autoRestoreComplete || isFinalRecord || joinedViewOnly) return;
 
   clearTimeout(syncTimerRef.current);
   syncTimerRef.current = setTimeout(async () => {
@@ -3254,6 +3264,7 @@ useEffect(() => {
         // silently rejected — see shareRoundWithDevice. Now it's visible.
         setSyncMessage("⚠️ Edit not saved — this device may be behind. Refresh before continuing.");
       } else {
+        unsavedRef.current = false;
         setSyncMessage(`Synced ✓`);
         setTimeout(() => setSyncMessage(`Code: ${roundCode}`), 2000);
       }
@@ -3265,7 +3276,7 @@ useEffect(() => {
   }, 800);
 
   return () => clearTimeout(syncTimerRef.current);
-}, [scores, matches, teamGames, roundCode, autoRestoreComplete, buildCurrentRoundSnapshot, deviceId, isFinalRecord]);
+}, [scores, matches, teamGames, roundCode, autoRestoreComplete, buildCurrentRoundSnapshot, deviceId, isFinalRecord, joinedViewOnly]);
 
 // Cleanup sync channel on unmount
 useEffect(() => {
@@ -4320,6 +4331,21 @@ return (
 
     {screen === "live" && (
       <>
+      {joinedViewOnly && (
+        <div style={{
+          background: "#fef3c7", border: "1px solid #fcd34d",
+          borderRadius: 8, padding: "10px 14px", margin: "8px 12px",
+          fontSize: 13, color: "#92400e", fontWeight: 500,
+        }}>
+          👁 Viewing round {roundCode}. Scores won't save from this phone until you turn on editing.{" "}
+          <button
+            onClick={() => setCanEditJoined(true)}
+            style={{ background: "#92400e", color: "#fff", border: "none", borderRadius: 6, padding: "6px 10px", fontWeight: 700, cursor: "pointer", fontFamily: "inherit", fontSize: 13 }}
+          >
+            Edit scores
+          </button>
+        </div>
+      )}
 
       {/* ROUND COMPLETE MODAL */}
       {showRoundCompleteModal && (
@@ -4453,10 +4479,11 @@ return (
           <span style={{ color: "#888" }}>{isSyncing ? "Syncing…" : syncMessage}</span>
           <button
             onClick={async () => {
-              if (!roundCode) return;
+              if (!roundCode || joinedViewOnly) return;
               setIsSyncing(true);
               try {
                 const result = await shareRoundWithDevice(roundCode, buildCurrentRoundSnapshot(), deviceId);
+                if (!result.blocked) unsavedRef.current = false;
                 setSyncMessage(result.blocked
                   ? "⚠️ Not saved — this device may be behind"
                   : "✓ Synced " + new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}));
@@ -4629,10 +4656,11 @@ setSaveMessage(`Hole ${currentHole} saved`);
       // this path shouldn't normally be reachable while viewing one, but
       // gated here too for the same defense-in-depth reasoning as the
       // main autosave effect above.
-      if (roundCode && !isFinalRecord) {
+      if (roundCode && !isFinalRecord && !joinedViewOnly) {
         setTimeout(() => {
           shareRoundWithDevice(roundCode, buildCurrentRoundSnapshot(), deviceId)
             .then(({ code: usedCode, blocked }) => {
+              if (!blocked) unsavedRef.current = false;
               // CONFIRMED REAL BUG (Aug 2026): a genuine round-code
               // collision with a different round used to silently
               // block every autosave for the rest of the round, no
@@ -4656,10 +4684,30 @@ setSaveMessage(`Hole ${currentHole} saved`);
               }
             })
             .catch(() => {
-              // Retry once after 3 seconds if first sync fails
-              setTimeout(() => {
-                shareRoundWithDevice(roundCode, buildCurrentRoundSnapshot(), deviceId).catch(() => {});
-              }, 3000);
+              // A failed save used to be retried once and then dropped with
+              // no message, so the phone kept showing scores the database
+              // never received. Keep retrying, and say so, until it lands.
+              let attempt = 0;
+              const retry = () => {
+                attempt += 1;
+                setSyncMessage(`⚠️ Not saved yet — retrying (${attempt})…`);
+                setTimeout(() => {
+                  shareRoundWithDevice(roundCode, buildCurrentRoundSnapshot(), deviceId)
+                    .then(({ blocked }) => {
+                      if (blocked) {
+                        setSyncMessage("⚠️ This edit wasn't saved — this device may be behind. Refresh before continuing.");
+                        return;
+                      }
+                      unsavedRef.current = false;
+                      setSyncMessage("✓ Saved");
+                    })
+                    .catch(() => {
+                      if (attempt < 10) retry();
+                      else setSyncMessage("⚠️ Not saved — check your signal, then tap Sync");
+                    });
+                }, Math.min(3000 * attempt, 15000));
+              };
+              retry();
             });
         }, 100);
       }
@@ -5149,6 +5197,7 @@ if (enableTeamGame && teamGameFormat !== "wolf" && nextGameIndex >= 0) {
         setRoundCode(code);
         localStorage.setItem(ATTACHED_ROUND_KEY, code);
         setIsJoiner(true);
+        setCanEditJoined(false);
         localStorage.setItem("golf-betting-is-joiner-v1", "true");
         // Final Final (Sep 2026): nothing stops someone from typing an F
         // record's code into a normal Join, so detect it here the same
