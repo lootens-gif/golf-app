@@ -41,6 +41,7 @@ function fmt(amount) {
 }
 
 export default function ResultsScreen({
+  roundFinished = false,
   players, leaderboard, computedResults, roundSummaryRows = [],
   enableTeamGame, scores = {}, course, matches = [], matchResults = [],
   birdieResults = [], teamGames = [], teamGameResults = [],
@@ -82,7 +83,7 @@ export default function ResultsScreen({
     const holeScores = scores[h] || {};
     return players.some(p => Number.isFinite(holeScores[p.id]));
   }).length;
-  const roundComplete = holesWithScores >= 18;
+  const roundComplete = roundFinished || holesWithScores >= 18;
 
   const grossNetRows = players.map((player) => {
     const frontGross = Array.from({ length: 9 }, (_, i) => i + 1).reduce((sum, hole) => { const v = Number(scores?.[hole]?.[player.id]); return Number.isFinite(v) ? sum + v : sum; }, 0);

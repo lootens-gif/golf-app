@@ -744,6 +744,17 @@ const lastLocalSaveAt = useRef(null); // timestamp of last local score change
 const isEnteringScore = useRef(false); // true while user is actively typing a score
 
 // Fire-and-forget round notification to Edge Function
+// Highest hole that has a score for at least one active player. Finish round
+// uses this, so a 6- or 9-hole round finishes at the last hole actually played.
+function getLastScoredHole(scores, activePlayers) {
+  let last = 0;
+  for (let h = 1; h <= 18; h++) {
+    const holeScores = scores?.[h] || {};
+    if (activePlayers.some((p) => Number.isFinite(holeScores[p.id]))) last = h;
+  }
+  return last;
+}
+
 function notifyRound(event, code) {
   try {
     const playerNames = allPlayers
@@ -2272,6 +2283,44 @@ function saveLastRound() {
   }
 }
 
+// Finish round is the ONLY way a round becomes complete. It works after any
+// number of holes (6, 9, 18...). Holes after the last scored hole are treated
+// as not played. Holes before it with no scores are flagged, and the scorekeeper
+// can still finish anyway.
+function finishRound() {
+  const lastHole = getLastScoredHole(scores, activePlayers);
+  if (lastHole === 0) {
+    alert("No scores entered yet, so there is nothing to finish.");
+    return;
+  }
+
+  const missingHoles = getMissingScoreHoles(activePlayers, scores, lastHole);
+  if (missingHoles.length > 0) {
+    const ok = window.confirm(
+      `Hole${missingHoles.length > 1 ? "s" : ""} ${missingHoles.join(", ")} ${missingHoles.length > 1 ? "have" : "has"} no scores. Finish anyway?`
+    );
+    if (!ok) return;
+  }
+
+  setCompletedAt(new Date().toISOString());
+  setCurrentHole(19);
+
+  const today = new Date();
+  const monthDay = today.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const autoName = course?.name ? `${monthDay} - ${course.name}` : `${monthDay} Round`;
+  setRoundSaveName(roundName || autoName);
+  setShowRoundCompleteModal(true);
+
+  // Completion email: only when every hole through the last one played has
+  // real scores. Otherwise log it and skip the email, same as before.
+  if (missingHoles.length > 0) {
+    const playerNames = activePlayers.map(p => p.name).filter(Boolean);
+    logIncompleteRoundCompletion({ roundCode, missingHoles, playerNames });
+  } else {
+    notifyRound("completed", roundCode);
+  }
+}
+
 const buildCurrentRoundSnapshot = useCallback(() => {
     return {
     savedAt: new Date().toISOString(),
@@ -3276,7 +3325,7 @@ useEffect(() => {
   }, 800);
 
   return () => clearTimeout(syncTimerRef.current);
-}, [scores, matches, teamGames, roundCode, autoRestoreComplete, buildCurrentRoundSnapshot, deviceId, isFinalRecord, joinedViewOnly]);
+}, [scores, matches, teamGames, roundCode, autoRestoreComplete, buildCurrentRoundSnapshot, deviceId, isFinalRecord, joinedViewOnly, completedAt]);
 
 // Cleanup sync channel on unmount
 useEffect(() => {
@@ -4346,6 +4395,16 @@ return (
           </button>
         </div>
       )}
+      {!completedAt && !joinedViewOnly && !isFinalRecord && getLastScoredHole(scores, activePlayers) > 0 && (
+        <div style={{ margin: "8px 12px" }}>
+          <button
+            onClick={finishRound}
+            style={{ width: "100%", background: "#1f2937", color: "#fff", border: "none", borderRadius: 8, padding: "10px 14px", fontWeight: 700, cursor: "pointer", fontFamily: "inherit", fontSize: 14 }}
+          >
+            🏁 Finish round
+          </button>
+        </div>
+      )}
 
       {/* ROUND COMPLETE MODAL */}
       {showRoundCompleteModal && (
@@ -4636,7 +4695,6 @@ setSaveMessage(`Hole ${currentHole} saved`);
       // write for that specific hole never landed in localStorage. This
       // makes the critical moment (saving a hole) not depend on effect
       // timing at all.
-      if (currentHole >= 18) setCompletedAt(new Date().toISOString());
 
       if (roundCode) {
         safeMergeWriteJsonStorage(AUTO_ROUND_KEY, {
@@ -4647,7 +4705,6 @@ setSaveMessage(`Hole ${currentHole} saved`);
           // tell how long ago it genuinely finished, independent of
           // Supabase's updated_at (which can't be trusted alone — it
           // reflects the last write to the row for any reason).
-          ...(currentHole >= 18 ? { completedAt: new Date().toISOString() } : {}),
         }, buildCurrentRoundSnapshot);
       }
 
@@ -4713,37 +4770,10 @@ setSaveMessage(`Hole ${currentHole} saved`);
       }
 
       if (currentHole >= 18) {
-  setCurrentHole(19);
-  // Auto-suggest name for the modal
-  const today = new Date();
-  const monthDay = today.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  const autoName = course?.name ? `${monthDay} - ${course.name}` : `${monthDay} Round`;
-  setRoundSaveName(roundName || autoName);
-  setShowRoundCompleteModal(true);
-
-  // Data-integrity safety net (confirmed gap from rounds 1902/8466: a round
-  // reached lastHoleSaved:18 with holes 17-18 entirely null, and the
-  // completion email fired anyway with no check). The original cause
-  // (Admin-join force-write) was found and removed — see onJoinAsAdmin —
-  // but this check stays as a permanent backstop against any other future
-  // path that could produce the same corrupted shape. Never blocks the
-  // scorekeeper from finishing; only suppresses the "completed" email and
-  // flags it, since it's better to notify no one than to notify everyone
-  // with numbers built on missing holes.
-  const missingHoles = getMissingScoreHoles(activePlayers, scores, 18);
-
-  if (missingHoles.length > 0) {
-    const playerNames = activePlayers.map(p => p.name).filter(Boolean);
-    logIncompleteRoundCompletion({ roundCode, missingHoles, playerNames });
-    alert(
-      `Heads up: this round is missing scores for hole${missingHoles.length > 1 ? "s" : ""} ${missingHoles.join(", ")}. ` +
-      `The round will still save, but the "round complete" email was NOT sent, since the leaderboard may be wrong until this is fixed. ` +
-      `Check the Scorecard Details on the Results screen for hole${missingHoles.length > 1 ? "s" : ""} ${missingHoles.join(", ")}.`
-    );
-  } else {
-    // Notify on round complete (fire and forget) — only when the data is real
-    notifyRound("completed", roundCode);
-  }
+  // Hole 18 is saved, but the round is not finished until the scorekeeper
+  // taps Finish round. That lets a round end at any hole, and stops a round
+  // from closing early just because hole 18 was reached.
+  setSaveMessage("Hole 18 saved. Tap Finish round when you're done.");
   return;
 }
 
@@ -5126,6 +5156,7 @@ if (enableTeamGame && teamGameFormat !== "wolf" && nextGameIndex >= 0) {
 {screen === "results" && (
   <>
   <ResultsScreen
+    roundFinished={completedAt != null}
     players={activePlayers}
     leaderboard={leaderboard}
     computedResults={computedResults}
