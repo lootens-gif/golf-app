@@ -21,7 +21,6 @@ import {
   formatMatchPlayRunning,
   computeWolfRoundResult,
   getWolfHoleNarrative,
-  getMissingScoreHoles,
 } from "./engine/scoringEngine";
 import ScoresGrid from "./components/ScoresGrid";
 import { formatPressDetail } from "./components/AuditTrail";
@@ -744,15 +743,28 @@ const lastLocalSaveAt = useRef(null); // timestamp of last local score change
 const isEnteringScore = useRef(false); // true while user is actively typing a score
 
 // Fire-and-forget round notification to Edge Function
-// Highest hole that has a score for at least one active player. Finish round
-// uses this, so a 6- or 9-hole round finishes at the last hole actually played.
-function getLastScoredHole(scores, activePlayers) {
-  let last = 0;
-  for (let h = 1; h <= 18; h++) {
-    const holeScores = scores?.[h] || {};
-    if (activePlayers.some((p) => Number.isFinite(holeScores[p.id]))) last = h;
+// Holes are played in order and wrap from 18 back to 1 (a round can start on
+// hole 10 and finish on hole 9).
+function nextHoleAfter(hole) {
+  return hole >= 18 ? 1 : hole + 1;
+}
+
+// The holes this round actually covers: from the start hole in play order, up
+// to and including the last hole anyone has scored. Holes never reached are
+// not part of the round. Returns [] if nothing is scored yet.
+function getPlayedHoles(scores, activePlayers, startHole) {
+  const order = [];
+  let h = Number(startHole) || 1;
+  for (let i = 0; i < 18; i++) {
+    order.push(h);
+    h = nextHoleAfter(h);
   }
-  return last;
+  let lastIndex = -1;
+  order.forEach((hole, i) => {
+    const holeScores = scores?.[hole] || {};
+    if (activePlayers.some((p) => Number.isFinite(holeScores[p.id]))) lastIndex = i;
+  });
+  return lastIndex < 0 ? [] : order.slice(0, lastIndex + 1);
 }
 
 function notifyRound(event, code) {
@@ -2283,18 +2295,22 @@ function saveLastRound() {
   }
 }
 
-// Finish round is the ONLY way a round becomes complete. It works after any
-// number of holes (6, 9, 18...). Holes after the last scored hole are treated
-// as not played. Holes before it with no scores are flagged, and the scorekeeper
-// can still finish anyway.
+// Finish round is the ONLY way a round becomes complete. The round covers the
+// holes played from the start hole to the last hole scored (in play order, so
+// 16,17,18,1,2,3 is a valid round). Blank holes inside that span are flagged,
+// and the scorekeeper can still finish anyway.
+const roundStartHole = Number(teamGames[0]?.startHole) || 1;
+
 function finishRound() {
-  const lastHole = getLastScoredHole(scores, activePlayers);
-  if (lastHole === 0) {
+  const played = getPlayedHoles(scores, activePlayers, roundStartHole);
+  if (played.length === 0) {
     alert("No scores entered yet, so there is nothing to finish.");
     return;
   }
 
-  const missingHoles = getMissingScoreHoles(activePlayers, scores, lastHole);
+  const missingHoles = played.filter((h) =>
+    activePlayers.some((p) => !Number.isFinite(scores?.[h]?.[p.id]))
+  );
   if (missingHoles.length > 0) {
     const ok = window.confirm(
       `Hole${missingHoles.length > 1 ? "s" : ""} ${missingHoles.join(", ")} ${missingHoles.length > 1 ? "have" : "has"} no scores. Finish anyway?`
@@ -3402,6 +3418,7 @@ function clearRoundIdentityState({ clearTeamAssignments = true } = {}) {
   setWolfHoles({});
   setLastHoleSaved(null);
   setCurrentHole(1);
+  setCompletedAt(null);
   setRoundCode(null);
   if (clearTeamAssignments) {
     setTeamGames((prev) => prev.map((g) => ({ ...g, teams: {} })));
@@ -3424,7 +3441,7 @@ async function startRound() {
   // phone was attached to (Join / Admin Join) is always cleared locally, and
   // any other unfinished round asks first. Clearing only affects this phone;
   // the saved round stays in the cloud.
-  const unfinished = lastHoleSaved == null ? Object.keys(scores).length > 0 : lastHoleSaved < 18;
+  const unfinished = completedAt == null && Object.keys(scores).length > 0;
   if (unfinished && roundCode) {
     const attached = localStorage.getItem(ATTACHED_ROUND_KEY) === roundCode;
     const keepPlaying = !attached && window.confirm(
@@ -3519,7 +3536,7 @@ if (enableTeamGame && teamGameFormat === "press" && teamGames.length > 0 && tota
     }
   }
 
-  const requiredHole = lastHoleSaved != null ? lastHoleSaved + 1 : 1;
+  const requiredHole = lastHoleSaved != null ? nextHoleAfter(lastHoleSaved) : 1;
 
   const requiredGameIndex = teamGames.findIndex((game, index) => {
     const range = getTeamGameRange(teamGames, index);
@@ -3613,7 +3630,7 @@ if (!enableTeamGame && !skinsEnabled) {
 }
 
   if (lastHoleSaved != null) {
-    setCurrentHole(lastHoleSaved + 1);
+    setCurrentHole(nextHoleAfter(lastHoleSaved));
   } else {
     setCurrentHole(1);
   }
@@ -3680,7 +3697,7 @@ if (!enableTeamGame && !skinsEnabled) {
     teamGames,
     matches,
     screen: "live",
-    currentHole: lastHoleSaved != null ? lastHoleSaved + 1 : 1,
+    currentHole: lastHoleSaved != null ? nextHoleAfter(lastHoleSaved) : 1,
     lastHoleSaved,
   };
 
@@ -3751,7 +3768,7 @@ function hasValidTeamSetup() {
   if (teamGames.length === 0) return true;
 
   // Only validate the first game — future games get selected as you go
-  const requiredHole = lastHoleSaved != null ? lastHoleSaved + 1 : 1;
+  const requiredHole = lastHoleSaved != null ? nextHoleAfter(lastHoleSaved) : 1;
   const requiredGameIndex = teamGames.findIndex((game, index) => {
     const range = getTeamGameRange(teamGames, index);
     return requiredHole >= range.start && requiredHole <= range.end;
@@ -4395,7 +4412,7 @@ return (
           </button>
         </div>
       )}
-      {!completedAt && !joinedViewOnly && !isFinalRecord && getLastScoredHole(scores, activePlayers) > 0 && (
+      {!completedAt && !joinedViewOnly && !isFinalRecord && getPlayedHoles(scores, activePlayers, roundStartHole).length > 0 && (
         <div style={{ margin: "8px 12px" }}>
           <button
             onClick={finishRound}
@@ -4670,17 +4687,17 @@ return (
     onScoreBlur={() => { isEnteringScore.current = false; }}
     noPar3TeamGame={noPar3TeamGame}
     onPrevHole={() => {
-      if (currentHole > 1) setCurrentHole(currentHole - 1);
+      setCurrentHole(currentHole <= 1 ? 18 : currentHole - 1);
     }}
     onNextHole={() => {
-      if (currentHole < 18) setCurrentHole(currentHole + 1);
+      setCurrentHole(nextHoleAfter(currentHole));
     }}
     onSaveHole={() => {
       if (teamGameFormat === "wolf" && currentHole >= 1 && currentHole <= 18 && !isWolfHoleConfirmed(wolfHoles, currentHole)) {
         alert(`Make a Wolf selection for hole ${currentHole} first — pick a partner, declare Lone/Blind Wolf, or confirm Wolf plays alone.`);
         return;
       }
-      const nextHole = currentHole + 1;
+      const nextHole = nextHoleAfter(currentHole);
 
 setLastHoleSaved(currentHole);
 setSaveMessage(`Hole ${currentHole} saved`);
@@ -4769,13 +4786,6 @@ setSaveMessage(`Hole ${currentHole} saved`);
         }, 100);
       }
 
-      if (currentHole >= 18) {
-  // Hole 18 is saved, but the round is not finished until the scorekeeper
-  // taps Finish round. That lets a round end at any hole, and stops a round
-  // from closing early just because hole 18 was reached.
-  setSaveMessage("Hole 18 saved. Tap Finish round when you're done.");
-  return;
-}
 
       const nextGameIndex = teamGames.findIndex((game, index) => {
         const range = getTeamGameRange(teamGames, index);
