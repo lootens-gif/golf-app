@@ -802,6 +802,7 @@ function notifyRound(event, code) {
   // reached Supabase — completedAt stayed null in the database even
   // after a round was genuinely finished and saved.
   const [completedAt, setCompletedAt] = useState(null);
+  const [finishPromptHidden, setFinishPromptHidden] = useState(false);
   const [focusGameTarget, setFocusGameTarget] = useState(null);
   const [pendingNextGameIndex, setPendingNextGameIndex] = useState(null);
   const [showProjectedSettlement, setShowProjectedSettlement] = useState(false);
@@ -2300,6 +2301,16 @@ function saveLastRound() {
 // 16,17,18,1,2,3 is a valid round). Blank holes inside that span are flagged,
 // and the scorekeeper can still finish anyway.
 const roundStartHole = Number(teamGames[0]?.startHole) || 1;
+// True once all 18 holes have a score for every active player. This only
+// prompts the scorekeeper. It never finishes the round by itself, so loading
+// an old round can't trigger a completion email.
+const playedHolesForPrompt = getPlayedHoles(scores, activePlayers, roundStartHole);
+const roundFullyScored =
+  !completedAt &&
+  !joinedViewOnly &&
+  !isFinalRecord &&
+  playedHolesForPrompt.length === 18 &&
+  !playedHolesForPrompt.some((h) => activePlayers.some((p) => !Number.isFinite(scores?.[h]?.[p.id])));
 
 function finishRound() {
   const played = getPlayedHoles(scores, activePlayers, roundStartHole);
@@ -4420,6 +4431,26 @@ return (
           >
             🏁 Finish round
           </button>
+        </div>
+      )}
+
+      {roundFullyScored && !finishPromptHidden && (
+        <div style={{ margin: "8px 12px", padding: 12, background: "#ecfdf5", border: "1px solid #6ee7b7", borderRadius: 8 }}>
+          <div style={{ fontWeight: 700, marginBottom: 8, fontSize: 14 }}>All 18 holes are scored. Finish the round?</div>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              onClick={finishRound}
+              style={{ flex: 1, background: "#1f2937", color: "#fff", border: "none", borderRadius: 8, padding: "10px 14px", fontWeight: 700, cursor: "pointer", fontFamily: "inherit", fontSize: 14 }}
+            >
+              🏁 Finish round
+            </button>
+            <button
+              onClick={() => setFinishPromptHidden(true)}
+              style={{ flex: 1, background: "#fff", color: "#1f2937", border: "1px solid #9ca3af", borderRadius: 8, padding: "10px 14px", fontWeight: 600, cursor: "pointer", fontFamily: "inherit", fontSize: 14 }}
+            >
+              Not yet
+            </button>
+          </div>
         </div>
       )}
 
