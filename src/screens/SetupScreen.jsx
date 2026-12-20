@@ -799,6 +799,7 @@ export default function SetupScreen({
   addMatch, addNinePointMatch, addTwelvePointMatch, addTwentyPointMatch, autoCreateMatches, matches, matchResults,
   birdieResults = [], updateMatch, removeMatch, startRound,
   createDefaultTeamGame, focusGameTarget, goToLive, goToResults,
+  roundInProgress = false, onContinueRound, onFinishRound,
   roundName, setRoundName,
   myTemplates = [], templateStatus = "", onSaveTemplate, onLoadTemplate, onDeleteTemplate, onToggleTemplateVisibility, onUpdateTemplate, onSearchTemplates, onLoadMyTemplates,
   loadedTemplate, setLoadedTemplate,
@@ -807,19 +808,29 @@ export default function SetupScreen({
   const teamGameRefs = useRef({});
   const [showDotsPreview, setShowDotsPreview] = useState(false);
   const hasNinePoint = matches.some(m => m.gameType === "ninePoint");
-  const primarySetupActionLabel = focusGameTarget ? "Continue Round ›" : "Start Round ›";
+  // One round on this phone at a time: while a round is in progress the main
+  // button continues it (no Start Round button), and Finish Round is offered.
+  const primarySetupActionLabel = roundInProgress ? "Continue Round ›" : "Start Round ›";
 
   const courseReady = isCourseComplete(course);
 
   const PrimarySetupAction = () => (
     <>
     <GreenButton
-      onClick={startRound}
-      disabled={!courseReady}
+      onClick={roundInProgress ? onContinueRound : startRound}
+      disabled={!courseReady && !roundInProgress}
       style={{ width: "100%", marginTop: 16, padding: "14px 20px", fontSize: 16, borderRadius: 10 }}
     >
       ⛳ {primarySetupActionLabel}
     </GreenButton>
+    {roundInProgress && (
+      <button
+        onClick={onFinishRound}
+        style={{ width: "100%", marginTop: 8, padding: "12px 20px", fontSize: 15, fontWeight: 700, borderRadius: 10, background: "#1f2937", color: "#fff", border: "none", cursor: "pointer", fontFamily: "inherit" }}
+      >
+        🏁 Finish Round
+      </button>
+    )}
     {!courseReady && (
       <div style={{ fontSize: 12, color: "#888", textAlign: "center", marginTop: 6 }}>
         Load a template or pick a course to start.

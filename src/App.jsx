@@ -749,6 +749,19 @@ function nextHoleAfter(hole) {
   return hole >= 18 ? 1 : hole + 1;
 }
 
+// First hole in play order (from the start hole) with a missing score for any
+// active player. exceptHole is skipped. Returns null if nothing is blank.
+function getFirstBlankHole(scores, activePlayers, startHole, exceptHole) {
+  const order = [];
+  let h = Number(startHole) || 1;
+  for (let i = 0; i < 18; i++) {
+    order.push(h);
+    h = nextHoleAfter(h);
+  }
+  const isBlank = (hole) => activePlayers.some((p) => !Number.isFinite(scores?.[hole]?.[p.id]));
+  return order.find((hole) => hole !== exceptHole && isBlank(hole)) ?? null;
+}
+
 // The holes this round actually covers: from the start hole in play order, up
 // to and including the last hole anyone has scored. Holes never reached are
 // not part of the round. Returns [] if nothing is scored yet.
@@ -2301,6 +2314,20 @@ function saveLastRound() {
 // 16,17,18,1,2,3 is a valid round). Blank holes inside that span are flagged,
 // and the scorekeeper can still finish anyway.
 const roundStartHole = Number(teamGames[0]?.startHole) || 1;
+// A round is "in progress" on this phone when it has scores, isn't finished,
+// and this phone is the host (joined phones keep their own Start Round behavior).
+const roundInProgress =
+  !!roundCode && completedAt == null && Object.keys(scores).length > 0 && !isFinalRecord && !isJoiner;
+// After the teams for the next game are picked (Choose Teams flow), go straight
+// back to Live at that game's first hole. No extra button.
+useEffect(() => {
+  if (screen !== "setup" || pendingNextGameIndex == null) return;
+  if (!hasValidTeamSetup()) return;
+  const range = getTeamGameRange(teamGames, pendingNextGameIndex);
+  setPendingNextGameIndex(null);
+  setCurrentHole(range.start);
+  setScreen("live");
+}, [screen, pendingNextGameIndex, teamGames]); // eslint-disable-line react-hooks/exhaustive-deps
 // True once all 18 holes have a score for every active player. This only
 // prompts the scorekeeper. It never finishes the round by itself, so loading
 // an old round can't trigger a completion email.
@@ -2330,7 +2357,6 @@ function finishRound() {
   }
 
   setCompletedAt(new Date().toISOString());
-  setCurrentHole(19);
 
   const today = new Date();
   const monthDay = today.toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -3452,16 +3478,27 @@ async function startRound() {
   // phone was attached to (Join / Admin Join) is always cleared locally, and
   // any other unfinished round asks first. Clearing only affects this phone;
   // the saved round stays in the cloud.
+  // No popups here. A host's in-progress round is never cleared by Start Round:
+  // Start Round is not shown during a round (Continue/Finish are), so reaching
+  // it means "keep going." Joined phones still clear on start, as approved.
   const unfinished = completedAt == null && Object.keys(scores).length > 0;
   if (unfinished && roundCode) {
     const attached = localStorage.getItem(ATTACHED_ROUND_KEY) === roundCode;
-    const keepPlaying = !attached && window.confirm(
-      `Round ${roundCode} is still in progress on this phone.\n\nOK = keep playing it.\nCancel = start a brand new round. This phone's copy is cleared; the saved round stays in the cloud.`
-    );
-    if (!keepPlaying) {
-      clearRoundIdentityState();
-      localStorage.removeItem(ATTACHED_ROUND_KEY);
+    if (!attached) {
+      goToLive();
+      return;
     }
+    clearRoundIdentityState();
+    localStorage.removeItem(ATTACHED_ROUND_KEY);
+  }
+
+  // A finished round is never resumed or reviewed by Start Round. Start Round
+  // always begins a NEW round with a NEW code. The finished round stays saved
+  // in the cloud and in Results. Clearing is done before a fresh code is set,
+  // so nothing can write into the finished round's code.
+  if (completedAt != null) {
+    clearRoundIdentityState();
+    setRoundCode(await generateUniqueRoundCode());
   }
 
   // CONFIRMED REAL BUG (Aug 2026): startRound() never touched isJoiner at
@@ -3512,7 +3549,7 @@ if (enableTeamGame && teamGameFormat === "press" && teamGames.length > 0 && tota
   // testing artifact: the ordinary way a new round gets configured is by
   // opening Setup and editing straight from wherever the app last left
   // off, not by an explicit reset step every time.
-  if (lastHoleSaved != null && lastHoleSaved >= 18) {
+  if (completedAt == null && lastHoleSaved != null && lastHoleSaved >= 18) {
     const savedSnapshot = safeReadJsonStorage(AUTO_ROUND_KEY, null);
 
     if (isSameRoundFormat(savedSnapshot, teamGameFormat, enableTeamGame)) {
@@ -4377,6 +4414,9 @@ return (
     startRound={startRound}
     createDefaultTeamGame={createDefaultTeamGame}
     focusGameTarget={focusGameTarget}
+    roundInProgress={roundInProgress}
+    onContinueRound={() => goToLive()}
+    onFinishRound={finishRound}
     enableTeamGame={enableTeamGame}
     setEnableTeamGame={setEnableTeamGame}
     teamGameFormat={teamGameFormat}
@@ -4538,7 +4578,7 @@ return (
             <button
               onClick={() => {
                 setShowRoundCompleteModal(false);
-                setCurrentHole(18);
+                setCurrentHole(lastHoleSaved ?? 1);
               }}
               style={{
                 width: "100%", padding: 12, fontSize: 14, fontWeight: 600,
@@ -4547,7 +4587,7 @@ return (
                 cursor: "pointer", fontFamily: "inherit",
               }}
             >
-              Edit Hole 18 Scores
+              Keep scoring
             </button>
           </div>
         </div>
@@ -4728,7 +4768,13 @@ return (
         alert(`Make a Wolf selection for hole ${currentHole} first — pick a partner, declare Lone/Blind Wolf, or confirm Wolf plays alone.`);
         return;
       }
-      const nextHole = nextHoleAfter(currentHole);
+      // After hole 18, jump to the first blank hole in play order. If nothing is
+      // blank, stay on 18 so the "All 18 holes are scored" card can show.
+      // currentHole is skipped because its score may not be in this render yet.
+      const nextHole =
+        currentHole >= 18
+          ? (getFirstBlankHole(scores, activePlayers, roundStartHole, currentHole) ?? currentHole)
+          : currentHole + 1;
 
 setLastHoleSaved(currentHole);
 setSaveMessage(`Hole ${currentHole} saved`);
