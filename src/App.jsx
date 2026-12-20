@@ -2530,8 +2530,12 @@ function applyRoundSnapshot(round, successMessage = "Round loaded.", skipScreen 
   setCurrentHole(Number(round.currentHole || 1));
   setLastHoleSaved(round.lastHoleSaved ?? null);
   setCompletedAt(round.completedAt ?? null);
-  setPendingNextGameIndex(null);
-  setFocusGameTarget(null);
+  // Background refreshes (skipScreen) must not wipe an open Choose Teams
+  // request, or the "auto-focus to Game N" jump is lost.
+  if (!skipScreen) {
+    setPendingNextGameIndex(null);
+    setFocusGameTarget(null);
+  }
   setShowProjectedSettlement(false);
 
   if (!skipScreen && ["setup", "live", "results"].includes(round.screen)) {
