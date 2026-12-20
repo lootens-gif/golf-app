@@ -3460,6 +3460,7 @@ function clearRoundIdentityState({ clearTeamAssignments = true } = {}) {
   setLastHoleSaved(null);
   setCurrentHole(1);
   setCompletedAt(null);
+  setPendingNextGameIndex(null);
   setRoundCode(null);
   if (clearTeamAssignments) {
     setTeamGames((prev) => prev.map((g) => ({ ...g, teams: {} })));
@@ -3485,6 +3486,11 @@ async function startRound() {
   // No popups here. A host's in-progress round is never cleared by Start Round:
   // Start Round is not shown during a round (Continue/Finish are), so reaching
   // it means "keep going." Joined phones still clear on start, as approved.
+  // Once this run clears the round, the state values captured in this function
+  // are stale (React state updates land after this function returns). So every
+  // later step reads startingFresh/freshCode instead of lastHoleSaved/roundCode.
+  let startingFresh = false;
+  let freshCode = null;
   const unfinished = completedAt == null && Object.keys(scores).length > 0;
   if (unfinished && roundCode) {
     const attached = localStorage.getItem(ATTACHED_ROUND_KEY) === roundCode;
@@ -3493,6 +3499,7 @@ async function startRound() {
       return;
     }
     clearRoundIdentityState();
+    startingFresh = true;
     localStorage.removeItem(ATTACHED_ROUND_KEY);
   }
 
@@ -3502,7 +3509,9 @@ async function startRound() {
   // so nothing can write into the finished round's code.
   if (completedAt != null) {
     clearRoundIdentityState();
-    setRoundCode(await generateUniqueRoundCode());
+    freshCode = await generateUniqueRoundCode();
+    setRoundCode(freshCode);
+    startingFresh = true;
   }
 
   // CONFIRMED REAL BUG (Aug 2026): startRound() never touched isJoiner at
@@ -3575,6 +3584,7 @@ if (enableTeamGame && teamGameFormat === "press" && teamGames.length > 0 && tota
         return;
       }
       clearRoundIdentityState();
+      startingFresh = true;
       // falls through to the normal round-start logic below, same as the
       // format-changed branch already did
     } else {
@@ -3584,11 +3594,12 @@ if (enableTeamGame && teamGameFormat === "press" && teamGames.length > 0 && tota
     // safely saved (Supabase + saved-rounds history); clear the local
     // in-progress fields so they can't leak into what's being started now.
     clearRoundIdentityState();
+    startingFresh = true;
     // fall through to the normal round-start logic below
     }
   }
 
-  const requiredHole = lastHoleSaved != null ? nextHoleAfter(lastHoleSaved) : 1;
+  const requiredHole = !startingFresh && lastHoleSaved != null ? nextHoleAfter(lastHoleSaved) : 1;
 
   const requiredGameIndex = teamGames.findIndex((game, index) => {
     const range = getTeamGameRange(teamGames, index);
@@ -3681,7 +3692,7 @@ if (!enableTeamGame && !skinsEnabled) {
   }
 }
 
-  if (lastHoleSaved != null) {
+  if (!startingFresh && lastHoleSaved != null) {
     setCurrentHole(nextHoleAfter(lastHoleSaved));
   } else {
     setCurrentHole(1);
@@ -3711,15 +3722,15 @@ if (!enableTeamGame && !skinsEnabled) {
   setPendingNextGameIndex(null);
 
   // If continuing existing round (scores exist), skip preview and go straight to live
-  if (lastHoleSaved != null && lastHoleSaved > 0) {
+  if (!startingFresh && lastHoleSaved != null && lastHoleSaved > 0) {
     setScreen("live");
   } else {
     setScreen("preview");
   }
 
   // Generate a round code if we don't have one, then push initial state
-  const code = roundCode || (await generateUniqueRoundCode());
-  if (!roundCode) setRoundCode(code);
+  const code = freshCode || roundCode || (await generateUniqueRoundCode());
+  if (!roundCode || freshCode) setRoundCode(code);
   // Only notify on truly new rounds (no scores entered yet)
   if (Object.keys(scores).length === 0) notifyRound("started", code);
 
