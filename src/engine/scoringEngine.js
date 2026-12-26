@@ -21,6 +21,16 @@ export function getPlayerName(players, playerId) {
   return getPlayerById(players, playerId)?.name || "";
 }
 
+// A course can only assign strokes when every hole has a real stroke index
+// (1-18). Without one, the rank-based allocation gives every player except the
+// lowest a stroke on every hole (18 total). Return 0 instead of guessing.
+function courseHasStrokeIndex(course) {
+  for (let i = 0; i < 18; i++) {
+    if (!(Number(course?.hcp?.[i]) > 0)) return false;
+  }
+  return true;
+}
+
 export function getHandicapBase(player, players, handicapMode) {
   if (!player) return 0;
   const playerHcp = Number(player.hcp) || 0;
@@ -45,6 +55,8 @@ export function getHandicapStrokes(
 ) {
   const player = getPlayerById(players, playerId);
   if (!player) return 0;
+
+  if (!courseHasStrokeIndex(course)) return 0;
 
   // Skip strokes on par 3 holes if toggle is on
   if (noPar3Strokes && course?.pars?.[hole - 1] === 3) return 0;
@@ -92,6 +104,7 @@ export function getHandicapStrokes(
 export function getSpreadHandicapStrokes(playerId, hole, players, course, handicapMode, noPar3Strokes = false) {
   const player = getPlayerById(players, playerId);
   if (!player) return 0;
+  if (!courseHasStrokeIndex(course)) return 0;
 
   const totalStrokes = Number(getHandicapBase(player, players, handicapMode) || 0);
   if (totalStrokes <= 0) return 0;

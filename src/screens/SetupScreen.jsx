@@ -2,7 +2,7 @@ import PlayerSetupPanel from "../components/PlayerSetupPanel";
 import MatchList from "../components/MatchList";
 import RoundPreview from "../components/RoundPreview";
 import CourseEditor from "../components/CourseEditor";
-import { isCourseComplete } from "../Utils/courseCompleteness";
+import { getSetupProblem } from "../Utils/roundReadiness";
 import { WOLF_CENTS_SAFE_DIVISOR } from "../components/live/WolfHoleCard";
 import { useEffect, useRef, useState } from "react";
 
@@ -812,7 +812,10 @@ export default function SetupScreen({
   // button continues it (no Start Round button), and Finish Round is offered.
   const primarySetupActionLabel = roundInProgress ? "Continue Round ›" : "Start Round ›";
 
-  const courseReady = isCourseComplete(course);
+  // Course and every active player's handicap are required before anything
+  // that shows or uses strokes (Start Round, Preview Dots).
+  const setupProblem = getSetupProblem(course, players, mode);
+  const courseReady = !setupProblem;
 
   const PrimarySetupAction = () => (
     <>
@@ -833,7 +836,7 @@ export default function SetupScreen({
     )}
     {!courseReady && (
       <div style={{ fontSize: 12, color: "#888", textAlign: "center", marginTop: 6 }}>
-        Load a template or pick a course to start.
+        {setupProblem}
       </div>
     )}
     </>
@@ -842,11 +845,15 @@ export default function SetupScreen({
   useEffect(() => {
     if (!focusGameTarget) return;
     setExpandedGame(focusGameTarget.gameIndex);
-    const el = teamGameRefs.current[focusGameTarget.gameIndex];
-    setTimeout(() => {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 100);
+    // The game card expands and the page reflows after this runs, so one
+    // scroll at a single moment can land short. Retry at a few delays and
+    // always look up the card fresh, so the jump lands on the right game.
+    const scrollToGame = () => {
+      const el = teamGameRefs.current[focusGameTarget.gameIndex];
+      if (el) el.scrollIntoView({ behavior: "auto", block: "start" });
+    };
+    const timers = [100, 350, 800].map((ms) => setTimeout(scrollToGame, ms));
+    return () => timers.forEach(clearTimeout);
   }, [focusGameTarget, setExpandedGame]);
 
   const betAmountRef = useRef(null);
@@ -856,7 +863,9 @@ export default function SetupScreen({
   const [customStartHole, setCustomStartHole] = useState(1);
   useEffect(() => {
     if (enableTeamGame) {
-      setTimeout(() => { betAmountRef.current?.focus(); betAmountRef.current?.select(); }, 100);
+      // preventScroll: focusing the bet amount field was scrolling desktop
+      // browsers to the top of Setup and undoing the Choose Teams jump.
+      setTimeout(() => { betAmountRef.current?.focus({ preventScroll: true }); betAmountRef.current?.select(); }, 100);
     }
   }, [enableTeamGame]);
 
@@ -1060,11 +1069,13 @@ export default function SetupScreen({
           preview, just shown earlier and without the Games/Start Round
           parts, since teams aren't picked yet at this point. */}
       <div style={{ textAlign: "center", marginBottom: 12 }}>
-        <button onClick={() => setShowDotsPreview(true)} style={{
+        <button disabled={!!setupProblem} onClick={() => { if (!setupProblem) setShowDotsPreview(true); }} style={{
+          opacity: setupProblem ? 0.5 : 1,
           padding: "8px 16px", fontSize: 13, fontWeight: 600,
           background: "#fff", color: sc.green, border: `1px solid ${sc.green}`,
           borderRadius: 8, cursor: "pointer", fontFamily: "inherit",
         }}>👀 Preview Handicap Dots</button>
+        {setupProblem && <div style={{ fontSize: 12, color: "#888", marginTop: 6 }}>{setupProblem}</div>}
       </div>
 
       {showDotsPreview && (

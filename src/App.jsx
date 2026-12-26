@@ -39,7 +39,7 @@ import RoundPreview from "./components/RoundPreview";
 import HistoryScreen from "./screens/HistoryScreen";
 import AdminScreen from "./screens/AdminScreen";
 import TripScreen from "./screens/TripScreen";
-import { isCourseComplete } from "./Utils/courseCompleteness";
+import { getSetupProblem } from "./Utils/roundReadiness";
 import {generateRoundCode, generateUniqueRoundCode, unsubscribeFromRound, fetchRound, getDeviceId, fetchRecentRounds, shareRoundWithDevice, saveRoundToStats, fetchStatsRounds, saveCourseToLibrary, searchCourses, saveTemplate, fetchMyTemplates, searchTemplates, incrementTemplateUse, deleteTemplate, checkCourseExists, updateCourseInLibrary, deleteCourseFromLibrary, incrementCourseUse, logIncompleteRoundCompletion, saveRoundRevision } from "./lib/roundSync";
 const STORAGE_KEY = "golf-betting-round-setup-v6";
 const LAST_ROUND_KEY = "golf-betting-last-round-v1";
@@ -3472,10 +3472,10 @@ function clearRoundIdentityState({ clearTeamAssignments = true } = {}) {
 async function startRound() {
   // A round cannot start without a complete course (all 18 pars and handicaps).
   // Without this, blank pars reach scoring and every score is misread.
-  if (!isCourseComplete(course)) {
-    const msg = "Select a course with a par and handicap for all 18 holes before starting.";
-    setSetupMessage(msg);
-    alert(msg);
+  const setupProblem = getSetupProblem(course, allPlayers, mode);
+  if (setupProblem) {
+    setSetupMessage(setupProblem);
+    alert(setupProblem);
     return;
   }
 
@@ -3708,14 +3708,6 @@ if (!enableTeamGame && !skinsEnabled) {
   const unnamedCount = getActivePlayers(allPlayers, mode).filter(p => !p.name || p.name.match(/^P\d+$/)).length;
   if (unnamedCount > 0) {
     const confirmed = window.confirm(`${unnamedCount} player${unnamedCount > 1 ? "s have" : " has"} no name (showing as P1, P2 etc). Continue anyway?`);
-    if (!confirmed) return;
-  }
-
-  // Warn about players with no HCP set (treated as scratch)
-  const noHcpPlayers = getActivePlayers(allPlayers, mode).filter(p => p.name && !p.name.match(/^P\d+$/) && (p.hcp === "" || p.hcp == null));
-  if (noHcpPlayers.length > 0) {
-    const names = noHcpPlayers.map(p => p.name).join(", ");
-    const confirmed = window.confirm(`${names} ${noHcpPlayers.length === 1 ? "has" : "have"} no handicap set — will be treated as scratch (0). Continue anyway?`);
     if (!confirmed) return;
   }
 

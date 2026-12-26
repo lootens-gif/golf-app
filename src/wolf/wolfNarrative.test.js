@@ -174,7 +174,7 @@ describe('getWolfBirdieMultiplier — gross-covers-gross (confirmed by Biro, Jul
 
   test('full integration: real handicap stroke produces the exact Hole 12 scenario end to end', () => {
     const players5 = ['RF', 'Harrison', 'C', 'D', 'E'].map((id, i) => ({ id, name: id, hcp: i === 0 ? 10 : 0 }));
-    const course = { pars: [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4], hcp: [5, 6, 7, 8, 9, 10, 11, 12, 2, 3, 4, 1] };
+    const course = { pars: [4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4], hcp: [5, 6, 7, 8, 9, 10, 11, 12, 2, 3, 4, 1, 13, 14, 15, 16, 17, 18] };
     const scores = { 12: { RF: 3, Harrison: 3, C: 5, D: 6, E: 5 } };
     const result = resolveWolfHoleFromConfig({
       hole: 12, activePlayers: players5, wolfHoles: {}, getFormat: getWolfFormat,

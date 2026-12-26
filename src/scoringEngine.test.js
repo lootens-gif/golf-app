@@ -38,7 +38,8 @@ const WESTWOOD = {
 
 /** Minimal 1-hole course for isolated unit tests */
 function singleHoleCourse(par = 4, hcp = 1) {
-  return { pars: [par], hcp: [hcp] };
+  const rest = Array.from({ length: 18 }, (_, i) => i + 1).filter((v) => v !== hcp);
+  return { pars: [par, ...Array(17).fill(4)], hcp: [hcp, ...rest] };
 }
 
 function makePlayer(id, hcp, name) {
