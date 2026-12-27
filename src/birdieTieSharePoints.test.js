@@ -26,7 +26,9 @@ const players4 = [
 const players5 = [
   { id: "p1", hcp: 0 }, { id: "p2", hcp: 0 }, { id: "p3", hcp: 0 }, { id: "p4", hcp: 0 }, { id: "p5", hcp: 0 },
 ];
-const course = { pars: [4], hcp: [10] };
+// Full 18-hole course: the engine gives 0 strokes unless all 18 stroke
+// indexes are set (courseHasStrokeIndex), so a 1-hole course is not enough.
+const course = { pars: [4, ...Array(17).fill(4)], hcp: [10, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16, 17, 18] };
 
 describe("birdieTieSharePoints — off by default (today's behavior unchanged)", () => {
   test("a gross birdie that gets net-tied loses the multiplier entirely when the toggle is off", () => {

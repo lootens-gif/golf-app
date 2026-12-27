@@ -40,7 +40,7 @@ import HistoryScreen from "./screens/HistoryScreen";
 import AdminScreen from "./screens/AdminScreen";
 import TripScreen from "./screens/TripScreen";
 import { getSetupProblem } from "./Utils/roundReadiness";
-import {generateRoundCode, generateUniqueRoundCode, unsubscribeFromRound, fetchRound, getDeviceId, fetchRecentRounds, shareRoundWithDevice, saveRoundToStats, fetchStatsRounds, saveCourseToLibrary, searchCourses, saveTemplate, fetchMyTemplates, searchTemplates, incrementTemplateUse, deleteTemplate, checkCourseExists, updateCourseInLibrary, deleteCourseFromLibrary, incrementCourseUse, logIncompleteRoundCompletion, saveRoundRevision } from "./lib/roundSync";
+import {generateRoundCode, generateUniqueRoundCode, unsubscribeFromRound, fetchRound, getDeviceId, fetchRecentRounds, shareRoundWithDevice, saveRoundToStats, fetchStatsRounds, saveCourseToLibrary, searchCourses, saveTemplate, fetchMyTemplates, searchTemplates, incrementTemplateUse, deleteTemplate, checkCourseExists, updateCourseInLibrary, deleteCourseFromLibrary, incrementCourseUse, logIncompleteRoundCompletion, saveRoundRevision, getRememberedUpdatedAt, rememberUpdatedAt } from "./lib/roundSync";
 const STORAGE_KEY = "golf-betting-round-setup-v6";
 const LAST_ROUND_KEY = "golf-betting-last-round-v1";
 const AUTO_ROUND_KEY = "golf-betting-auto-round-v1";
@@ -3154,6 +3154,9 @@ useEffect(() => {
     // the gate's own resolve handler is the single source of truth for
     // what gets applied once the person acknowledges it.
     if (savedRoundCode && !gated) {
+      // The server version this phone last saved or restored, read before
+      // the fetch below (fetchRound does not change this saved record).
+      const rememberedAtStart = getRememberedUpdatedAt(savedRoundCode);
       fetchRound(savedRoundCode)
         .then(result => {
           // CRITICAL: this fetch was kicked off for savedRoundCode at
@@ -3165,6 +3168,16 @@ useEffect(() => {
           // with an unrelated old one's scores. Refuse if it's stale.
           if (roundCodeRef.current !== savedRoundCode) return;
           if (result?.data) {
+            // Dec 2026: if the server copy changed since this phone last
+            // saved or restored it, take the server copy. Hole count and
+            // scores can't see changes like deleted matches or a finished
+            // round, so the checks below would keep the old copy and save
+            // it back over the change.
+            if (result.updated_at && result.updated_at !== rememberedAtStart) {
+              rememberUpdatedAt(savedRoundCode, result.updated_at);
+              gateOrApplySnapshot(result.data, "Updated from cloud ☁️", result.updated_at, savedRoundCode);
+              return;
+            }
             const remoteHole = result.data.lastHoleSaved ?? -1;
             const localHole = round.lastHoleSaved ?? -1;
             if (remoteHole > localHole) {

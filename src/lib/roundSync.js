@@ -81,7 +81,42 @@ export async function shareRound(code, roundData) {
 // updated_at value). Used to refuse a write that would overwrite a newer
 // version another device saved in the meantime. Set on every fetch and on
 // every successful save from this device.
-const seenUpdatedAt = new Map();
+//
+// Dec 2026: the copy saved on the phone (localStorage) so that closing and
+// reopening the app doesn't forget it. Without this, a reopened phone had no
+// record of the server version, skipped the check, and its old copy
+// overwrote newer changes (round with 6 deleted matches, round finished on
+// another phone).
+const SEEN_UPDATED_AT_KEY = "golf-seen-updated-at-v1";
+
+function loadRememberedUpdatedAt() {
+  try {
+    return JSON.parse(localStorage.getItem(SEEN_UPDATED_AT_KEY) || "{}") || {};
+  } catch {
+    return {};
+  }
+}
+
+const seenUpdatedAt = new Map(Object.entries(loadRememberedUpdatedAt()));
+
+// The server version this phone last wrote or restored for a round, or null.
+export function getRememberedUpdatedAt(code) {
+  return loadRememberedUpdatedAt()[String(code).toUpperCase()] || null;
+}
+
+// Record that this phone has the server version `updatedAt` for a round.
+export function rememberUpdatedAt(code, updatedAt) {
+  if (!code || !updatedAt) return;
+  const key = String(code).toUpperCase();
+  seenUpdatedAt.set(key, updatedAt);
+  try {
+    const all = loadRememberedUpdatedAt();
+    all[key] = updatedAt;
+    localStorage.setItem(SEEN_UPDATED_AT_KEY, JSON.stringify(all));
+  } catch {
+    // storage full or blocked — the in-memory record still works this session
+  }
+}
 
 // Fetch a round by code
 export async function fetchRound(code) {
@@ -325,7 +360,7 @@ export async function shareRoundWithDevice(code, roundData, deviceId) {
       .select("updated_at")
       .eq("code", finalCode.toUpperCase())
       .single();
-    if (stamp?.updated_at) seenUpdatedAt.set(finalCode.toUpperCase(), stamp.updated_at);
+    if (stamp?.updated_at) rememberUpdatedAt(finalCode, stamp.updated_at);
   } catch {
     // ignore — next fetch or save will refresh it
   }
